@@ -1,5 +1,8 @@
 # Go2 CTS MJLab
 
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0969da?style=for-the-badge)](./README.md)
+[![English](https://img.shields.io/badge/English-57606a?style=for-the-badge)](./README.en.md)
+
 Go2 CTS MJLab 为 Unitree Go2 提供 **CTS（Concurrent Teacher-Student）** 和 **MoECTS** 的训练。项目支持本地 MuJoCo 桌面 Play、ONNX 导出及原生 MuJoCo Sim2Sim。[mjlab](https://github.com/mujocolab/mjlab)
 
 ## 1. 下载源码并配置环境
