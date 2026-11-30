@@ -1,110 +1,124 @@
 # Go2 CTS MJLab
 
-在 [mjlab](https://github.com/mujocolab/mjlab) 中训练 Unitree Go2 的 **CTS（Concurrent Teacher-Student）** 策略。项目将 Legged Gym 中的 CTS 和 MoECTS 移植到 MuJoCo Warp，并提供本地策略回放和独立 MuJoCo Sim2Sim。
+在 mjlab 中训练 Unitree Go2 的 **CTS（Concurrent Teacher-Student）** 策略，并在本地 MuJoCo 桌面窗口里运行 Play 和 Sim2Sim。项目将 Legged Gym 中的 CTS 和 MoECTS 移植到 MuJoCo Warp。[mjlab](https://github.com/mujocolab/mjlab)
 
-## 参考源码
+## 1. 下载源码并配置环境
 
-- [ak1raljl/CTS_go2](https://github.com/ak1raljl/CTS_go2) 提供原始 CTS 和 MoECTS 实现，以及观测、奖励、地形和课程的参考配置。
-- [ak1raljl/go2_mjlab](https://github.com/ak1raljl/go2_mjlab) 提供 Go2 的 mjlab 工程基础，包括机器人配置、任务注册和训练入口。
-- [MuJoCo Menagerie 的 Unitree Go2](https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_go2) 提供 Go2 网格。版权和许可见 [Go2 素材许可](src/assets/robots/unitree_go2/LICENSE)。
-
-## 环境配置
-
-使用带桌面会话的 Linux 和 Python 3.11。MuJoCo 桌面窗口依赖系统的 OpenGL 和 GLFW。正式训练使用 NVIDIA GPU，驱动需支持所安装的 PyTorch 和 Warp。CPU 可用于短训练验证及本地回放。
-
-在源码目录中执行以下命令。
+以下命令以 **Ubuntu 桌面和 Bash** 为例，需要已安装 Conda。请在同一个终端里按顺序执行，后续命令会使用前面设置的变量。
 
 ```bash
+sudo apt update
+sudo apt install -y git libgl1 libglfw3
+
+git clone https://github.com/yzf8999/go2_cts_mjlab.git
+cd go2_cts_mjlab
+
 conda create -n go2_cts_mjlab python=3.11 -y
 conda activate go2_cts_mjlab
+
 python -m pip install -e .
 python scripts/list_envs.py --keyword go2_cts_mjlab
 ```
 
-应看到任务 `go2_cts_mjlab`。主要版本为 mjlab 1.2.0、MuJoCo 和 MuJoCo Warp 3.5.0、Warp 1.12、ONNX Runtime 1.27.0，依赖清单见 [setup.py](setup.py)。如需选择特定 CUDA 版本的 PyTorch，按 [PyTorch 安装说明](https://pytorch.org/get-started/locally/) 安装与驱动相配的版本。可用以下命令检查 PyTorch 是否识别 CUDA。
+如果已经下载并解压源码，安装系统依赖后进入包含 `setup.py` 的目录，从 `conda create` 继续。安装完成后，任务列表应显示 `go2_cts_mjlab`。
+
+## 2. 训练并生成权重
+
+示例使用 512 个并行环境，训练 2000 轮。可按需要修改环境数和训练轮数。
 
 ```bash
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+RUN_NAME=local_cts
+python scripts/train.py go2_cts_mjlab \
+  --env.scene.num-envs 512 \
+  --agent.max-iterations 2000 --agent.run-name "$RUN_NAME"
 ```
 
-Ubuntu 缺少系统 OpenGL 或 GLFW 库时，可安装 `libgl1` 和 `libglfw3`。打开仿真窗口的命令在本机桌面终端执行。
+日志和权重写入 `logs/rsl_rl/go2_cts/<时间戳>_<训练名>/`。默认学生使用 8 专家的 MoE 编码器。训练普通 CTS 时，在训练命令末尾追加 `--agent.moe False`。
 
-## 本地训练
+## 3. 本地 Play 并导出 ONNX
 
-先用 CPU 跑两轮，确认任务能启动并生成 checkpoint。
+在训练用的终端里，按 `RUN_NAME` 找到最近一次同名训练中编号最大的权重。已有 CTS 权重时，也可以直接把 `CHECKPOINT` 设为该文件的实际路径。
+
+```bash
+CHECKPOINT="$(find logs/rsl_rl/go2_cts -maxdepth 2 -type f \
+  -path "*_${RUN_NAME}/model_*.pt" | sort -V | tail -n 1)"
+ls -lh "$CHECKPOINT"
+```
+
+确认上面列出的文件后，运行 Play。命令会打开 **MuJoCo 桌面窗口**，同时在权重所在目录导出 `policy.onnx`。
+
+```bash
+python scripts/play_cts.py go2_cts_mjlab \
+  --checkpoint-file "$CHECKPOINT" --num-envs 1 \
+  --command 0.6,0.0,0.0
+```
+
+`--command` 依次设置前向速度、侧向速度和偏航角速度，单位为 `m/s`、`m/s` 和 `rad/s`。手动控制时把 `--command 0.6,0.0,0.0` 换成 `--keyboard`，选中键盘控制窗口后用 `W/S` 前后、`A/D` 横移、`Q/E` 转向。
+
+## 4. 本地 MuJoCo Sim2Sim
+
+关闭 Play 窗口后，在同一个终端执行。先把 ONNX、机器人模型和三级地形导出到新目录，再打开独立的 **原生 MuJoCo 桌面窗口**。
+
+```bash
+ONNX_POLICY="$(dirname "$CHECKPOINT")/policy.onnx"
+BUNDLE="logs/sim2sim/go2_$(date +%Y%m%d_%H%M%S)"
+
+python scripts/export_cts_sim2sim.py \
+  --policy "$ONNX_POLICY" --output "$BUNDLE" --terrain-level 3
+
+python scripts/sim2sim_cts.py --bundle "$BUNDLE" \
+  --terrain obstacles --command 0.6 0 0
+```
+
+导出时用 `--terrain-level` 选择 0–9 级地形，省略该参数时生成平地包。运行时用 `--terrain` 选择 `obstacles`、`stairs_up`、`stairs_down`、`slope_up`、`slope_down`、`rough_slope`、`wave` 或 `flat`。使用平地包时选择 `--terrain flat`。MuJoCo 计算物理，ONNX Runtime 计算动作。
+
+## 其他运行命令
+
+### 从断点续训
+
+用第 3 步选出的训练权重续训。下面的示例再训练 2000 轮。环境数沿用原训练配置，普通 CTS 继续使用 `--agent.moe False`。
 
 ```bash
 python scripts/train.py go2_cts_mjlab \
-  --gpu-ids None --env.scene.num-envs 8 \
-  --agent.max-iterations 2 --agent.run-name smoke
+  --env.scene.num-envs 512 \
+  --agent.resume True --agent.run-name "$RUN_NAME" \
+  --agent.load-run "$(basename "$(dirname "$CHECKPOINT")")" \
+  --agent.load-checkpoint "$(basename "$CHECKPOINT")" \
+  --agent.max-iterations 2000
 ```
 
-本地单 GPU 训练示例使用 512 个并行环境，可以按显存增加。`--gpu-ids '[0]'` 指第一张可见显卡。
+续训会恢复模型、两套优化器、迭代计数和命令课程。
 
-```bash
-python scripts/train.py go2_cts_mjlab \
-  --gpu-ids '[0]' --env.scene.num-envs 512 --agent.run-name local_cts
-```
+### 查看训练曲线
 
-默认使用 8 专家的 MoE 学生编码器。训练普通 MLP 版本时追加 `--agent.moe False`。日志和 `model_*.pt` 写入 `logs/rsl_rl/go2_cts/<时间戳>_<run-name>/`。回放使用你在本地训练生成的 checkpoint。
-
-续训时将下面的运行目录名和 checkpoint 名替换成实际值，网络结构参数沿用原训练配置。
-
-```bash
-python scripts/train.py go2_cts_mjlab \
-  --gpu-ids '[0]' --env.scene.num-envs 512 \
-  --agent.resume True --agent.load-run 'RUN_DIRECTORY_NAME' \
-  --agent.load-checkpoint 'model_2000.pt' --agent.max-iterations 2000
-```
-
-`--agent.max-iterations` 指这次启动要训练的轮数。续训会恢复模型、两套优化器、迭代计数和命令课程。训练标量可选用本地 TensorBoard 查看。
+在项目目录里启动 TensorBoard，浏览器访问 `http://127.0.0.1:8003`。
 
 ```bash
 tensorboard --logdir logs/rsl_rl/go2_cts --host 127.0.0.1 --port 8003
 ```
 
-## 本地 Play
+### 无窗口验证
 
-把 `CHECKPOINT` 设为实际文件。运行后直接打开 **MuJoCo 桌面窗口**，并在 checkpoint 同目录导出 `policy.onnx`。
-
-```bash
-CHECKPOINT='logs/rsl_rl/go2_cts/RUN_DIRECTORY_NAME/model_2.pt'
-python scripts/play_cts.py go2_cts_mjlab \
-  --checkpoint-file "$CHECKPOINT" --num-envs 1 \
-  --device cpu --command 0.6,0.0,0.0
-```
-
-`--command` 依次指定前向速度、侧向速度和偏航角速度。要手动控制，把 `--command` 换成 `--keyboard` 并选中键盘控制窗口。`W/S` 前后，`A/D` 左右横移，`Q/E` 转向。播放会自动识别 plain CTS 和 MoECTS。
-
-仅验证推理和导出时，可以用 `--headless-steps` 执行指定步数。
+Play 加 `--headless-steps` 可在终端验证推理并导出 ONNX。
 
 ```bash
 python scripts/play_cts.py go2_cts_mjlab \
   --checkpoint-file "$CHECKPOINT" --num-envs 1 \
-  --device cpu --command 0.6,0.0,0.0 --headless-steps 200
+  --command 0.6,0.0,0.0 --headless-steps 200
 ```
 
-## 本地原生 MuJoCo Sim2Sim
-
-先用上面的 Play 命令生成 ONNX。将 ONNX、Go2 网格和地形打包后，在独立的 MuJoCo 桌面窗口中执行学生策略。`--output` 指一个新的输出目录。
+Sim2Sim 加 `--steps` 可在终端评测。下面在第 4 步导出的障碍地形上运行 1000 个策略步，打印速度误差、直立占比和位移。
 
 ```bash
-python scripts/export_cts_sim2sim.py \
-  --policy "$(dirname "$CHECKPOINT")/policy.onnx" \
-  --output logs/sim2sim/go2 --terrain-level 3
-
-python scripts/sim2sim_cts.py --bundle logs/sim2sim/go2 \
-  --terrain obstacles --command 0.6 0 0
-```
-
-导出时可选 0–9 级地形。可用 `--terrain` 选择 `obstacles`、`stairs_up`、`stairs_down`、`slope_up`、`slope_down`、`rough_slope`、`wave` 或 `flat`。省略 `--terrain-level` 会生成平地包。Sim2Sim 用原生 MuJoCo 在 CPU 上进行物理仿真，ONNX Runtime 计算动作。回放时可在 MuJoCo 窗口内用鼠标调整视角。
-
-要做固定步数的终端评测，添加 `--steps`。下例在障碍地形上运行 1000 个策略步并打印速度误差、直立占比和位移。
-
-```bash
-python scripts/sim2sim_cts.py --bundle logs/sim2sim/go2 \
+python scripts/sim2sim_cts.py --bundle "$BUNDLE" \
   --terrain obstacles --command 0.6 0 0 --steps 1000
 ```
+
+## 参考源码
+
+- 原始 CTS 和 MoECTS 实现，以及观测、奖励、地形和课程配置。[ak1raljl/CTS_go2](https://github.com/ak1raljl/CTS_go2)
+- Go2 在 mjlab 中的工程基础，包括机器人配置、任务注册和训练入口。[ak1raljl/go2_mjlab](https://github.com/ak1raljl/go2_mjlab)
+- Go2 网格来自 MuJoCo Menagerie。[Unitree Go2](https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_go2) · [Go2 素材许可](src/assets/robots/unitree_go2/LICENSE)
 
 ## 实现与验证
 
@@ -122,7 +136,7 @@ python scripts/sim2sim_cts.py --bundle logs/sim2sim/go2 \
 | `scripts/export_cts_sim2sim.py` | 原生 MuJoCo 场景与 ONNX 打包 |
 | `scripts/sim2sim_cts.py` | 独立 MuJoCo 本地回放和定步长评测 |
 
-CPU 回归检查可直接运行。
+运行回归检查。
 
 ```bash
 python test/validate_cts.py
