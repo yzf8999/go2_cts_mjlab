@@ -1,6 +1,6 @@
 # Go2 CTS MJLab
 
-在 mjlab 中训练 Unitree Go2 的 **CTS（Concurrent Teacher-Student）** 策略，并在本地 MuJoCo 桌面窗口里运行 Play 和 Sim2Sim。项目将 Legged Gym 中的 CTS 和 MoECTS 移植到 MuJoCo Warp。[mjlab](https://github.com/mujocolab/mjlab)
+Go2 CTS MJLab 为 Unitree Go2 提供 **CTS（Concurrent Teacher-Student）** 和 **MoECTS** 的训练。项目支持本地 MuJoCo 桌面 Play、ONNX 导出及原生 MuJoCo Sim2Sim。[mjlab](https://github.com/mujocolab/mjlab)
 
 ## 1. 下载源码并配置环境
 
@@ -114,10 +114,10 @@ python scripts/sim2sim_cts.py --bundle "$BUNDLE" \
   --terrain obstacles --command 0.6 0 0 --steps 1000
 ```
 
-## 参考源码
+## 参考项目
 
-- 原始 CTS 和 MoECTS 实现，以及观测、奖励、地形和课程配置。[ak1raljl/CTS_go2](https://github.com/ak1raljl/CTS_go2)
-- Go2 在 mjlab 中的工程基础，包括机器人配置、任务注册和训练入口。[ak1raljl/go2_mjlab](https://github.com/ak1raljl/go2_mjlab)
+- CTS、MoECTS 和 Go2 任务配置。[ak1raljl/CTS_go2](https://github.com/ak1raljl/CTS_go2)
+- Go2 的 mjlab 训练环境和机器人配置。[ak1raljl/go2_mjlab](https://github.com/ak1raljl/go2_mjlab)
 - Go2 网格来自 MuJoCo Menagerie。[Unitree Go2](https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_go2) · [Go2 素材许可](src/assets/robots/unitree_go2/LICENSE)
 
 ## 实现与验证
@@ -125,7 +125,7 @@ python scripts/sim2sim_cts.py --bundle "$BUNDLE" \
 - 每轮训练由教师和学生共同采样。默认教师占 75%，学生占 25%。教师使用 263 维特权观测，学生使用 5 帧、每帧 45 维的本体观测。共享 actor 和 critic 由 PPO 更新，学生编码器进行潜变量蒸馏，MoE 增加负载均衡损失。
 - ONNX 输入为 `observation_history [1, 5, 45]`，历史从旧到新排列。输出为 `actions [1, 12]`。独立 Sim2Sim 在复位时清零历史，以 50 Hz 推理并以 200 Hz 更新显式 PD 力矩。
 - 训练地形有 10 个等级。机器人使用 187 点高度扫描，课程根据回合内走过的距离调整难度。训练完整回合为 1252 步，评估姿态和步态时一起查看 `Metrics/` 中的直立、机身触地和速度误差。
-- mjlab 侧使用 MuJoCo 高度场和盒体。摩擦按参考 PhysX 实测的材料平均规则映射，关节力矩先裁剪再乘逐电机强度。PhysX 的 restitution 随机化保留为跨引擎差异。物理状态越限会让训练退出并写入 `physics_fault_step_*.pt`。
+- 地形由 MuJoCo 高度场和盒体组成。地面接触摩擦取机器人与地面材料系数的平均值。关节力矩先限幅，再乘各电机的强度系数。物理状态越限时，训练退出并保存 `physics_fault_step_*.pt`。
 
 | 位置 | 内容 |
 | --- | --- |
@@ -145,12 +145,6 @@ python test/validate_cts_terrains.py
 python test/validate_cts_lifecycle.py
 ```
 
-对照原版 CTS 时，需要另行克隆参考仓库。若 `CTS_go2` 与本项目目录同级，执行以下命令比较 plain CTS 和 MoECTS 的动作、GAE、损失及一次参数更新。
-
-```bash
-python test/validate_cts_reference.py --reference-root ../CTS_go2/rsl_rl/rsl_rl
-```
-
 ## 其他任务
 
-源码也保留 Go2 的 `Unitree-Go2-Flat`、`Unitree-Go2-Rough`、`Unitree-Go2-PIE` 和 `Unitree-Go2-PIE-Parkour` 任务。PIE 的观测和评测见 [PIE 说明](src/tasks/pie/README.md)。动作回放脚本的 `--motion-file` 使用本地准备的动作数据。
+项目还提供 `Unitree-Go2-Flat`、`Unitree-Go2-Rough`、`Unitree-Go2-PIE` 和 `Unitree-Go2-PIE-Parkour` 任务。PIE 的观测和评测见 [PIE 说明](src/tasks/pie/README.md)。动作回放脚本的 `--motion-file` 使用本地准备的动作数据。
