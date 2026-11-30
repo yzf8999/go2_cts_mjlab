@@ -24,13 +24,13 @@ python scripts/list_envs.py --keyword go2_cts_mjlab
 
 ## 2. 训练并生成权重
 
-示例使用 512 个并行环境，训练 2000 轮。可按需要修改环境数和训练轮数。
+示例使用 512 个并行环境，训练 10 万轮。可按需要修改环境数和训练轮数。
 
 ```bash
 RUN_NAME=local_cts
 python scripts/train.py go2_cts_mjlab \
   --env.scene.num-envs 512 \
-  --agent.max-iterations 2000 --agent.run-name "$RUN_NAME"
+  --agent.max-iterations 100000 --agent.run-name "$RUN_NAME"
 ```
 
 日志和权重写入 `logs/rsl_rl/go2_cts/<时间戳>_<训练名>/`。默认学生使用 8 专家的 MoE 编码器。训练普通 CTS 时，在训练命令末尾追加 `--agent.moe False`。
@@ -76,7 +76,7 @@ python scripts/sim2sim_cts.py --bundle "$BUNDLE" \
 
 ### 从断点续训
 
-用第 3 步选出的训练权重续训。下面的示例再训练 2000 轮。环境数沿用原训练配置，普通 CTS 继续使用 `--agent.moe False`。
+用第 3 步选出的训练权重续训。下面的示例再训练 10 万轮。环境数沿用原训练配置，普通 CTS 继续使用 `--agent.moe False`。
 
 ```bash
 python scripts/train.py go2_cts_mjlab \
@@ -84,7 +84,7 @@ python scripts/train.py go2_cts_mjlab \
   --agent.resume True --agent.run-name "$RUN_NAME" \
   --agent.load-run "$(basename "$(dirname "$CHECKPOINT")")" \
   --agent.load-checkpoint "$(basename "$CHECKPOINT")" \
-  --agent.max-iterations 2000
+  --agent.max-iterations 100000
 ```
 
 续训会恢复模型、两套优化器、迭代计数和命令课程。
